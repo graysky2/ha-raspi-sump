@@ -115,24 +115,125 @@ required:
 
 ![The Raspi-Sump device page in the Home Assistant app, showing the built-in stat tiles and history graph for the water level sensor](images/native-device-view.png)
 
-### Example automation
+## Phone alerts
+
+The integration does not send notifications itself. It provides the entities,
+and a Home Assistant automation sends the alert. The steps below use the free
+[Home Assistant companion app](https://companion.home-assistant.io/) for
+Android and iOS. No Home Assistant Link (formerly Home Assistant Cloud)
+subscription or port forwarding is needed to receive alerts away from home.
+
+Menu names match Home Assistant 2026.12. Log in with an administrator account,
+as the **Tools** page is hidden from other users.
+
+> **Keep a second alert path:** These alerts depend on Home Assistant, your
+> network and your internet connection all being up. Consider leaving
+> Raspi-Sump's own alerts enabled as a backup.
+
+### 1. Add your phone to Home Assistant
+
+Skip to step 2 if you already use the companion app on this phone.
+
+1. Connect the phone to your home network.
+2. Install **Home Assistant** from the Play Store or App Store and open it.
+3. Tap **Connect to my Home Assistant server** and select your server when it
+   appears. If it is not found, tap **Enter address manually** and enter the
+   address you use in a browser, for example
+   `http://homeassistant.local:8123`.
+4. Log in with your Home Assistant username and password.
+5. Enter a name for the phone when asked. Choose something easy to recognize,
+   such as `Pixel 9`, as the notify action in step 2 is named after it.
+6. Answer the location prompts as you prefer. These alerts do not use your
+   location.
+7. Allow notifications when prompted. On iOS, also allow **critical
+   notifications** so that the alert sounds when the phone is muted.
+8. Restart Home Assistant: **Settings → System →** power icon (top right) **→
+   Restart Home Assistant**. This registers the phone's notify action.
+
+Repeat these steps for each phone that should receive alerts.
+
+### 2. Find your phone's notify action
+
+1. Go to **Settings → Tools → Actions**.
+2. Open the **Action** dropdown and search for `mobile_app`.
+3. Note the action named after your phone. A phone named `Pixel 9` is listed as
+   `notify.mobile_app_pixel_9`.
+
+The action uses the name given to the phone in the app, which may not be its
+model. If you do not recognize it, open the companion app on the phone and
+check **Settings → Companion app**.
+
+### 3. Add the high water alert
+
+1. Go to **Settings → Automations & scenes → Create automation → Create new
+   automation**.
+2. Click the **⋮** menu in the top right corner and select **Edit in YAML**.
+3. Replace the contents with the following, changing
+   `notify.mobile_app_your_phone` to the name from step 2. Note that the "volume" runs for 0-1.0 and 1.0 is pretty damn loud. Adjust it to something less like 0.3 if you do not want that level of alert.
+4. Click **Save**.
 
 ```yaml
-automation:
-  - alias: Sump pit critical
-    triggers:
-      - trigger: state
-        entity_id: binary_sensor.raspi_sump_critical
-        to: "on"
-        for: "00:02:00"
-    actions:
-      - action: notify.mobile_app
-        data:
-          title: Sump pit alert
-          message: >-
-            Water level is {{ states('sensor.raspi_sump_water_level') }}
-            {{ state_attr('sensor.raspi_sump_water_level', 'unit_of_measurement') }}.
+alias: Sump pit critical
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.raspi_sump_critical
+    to: "on"
+    for: "00:02:00"
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: Sump pit alert
+      message: >-
+        Water level is
+        {{ states('sensor.raspi_sump_water_level', with_unit=True) }}.
+      data:
+        ttl: 0
+        priority: high
+        channel: alarm_stream
+        push:
+          sound:
+            name: default
+            critical: 1
+            volume: 1.0
 ```
+
+### 4. Add the monitoring down alert
+
+The high water alert cannot fire when Home Assistant has lost contact with the
+Pi. Create a second automation the same way to cover that case:
+
+```yaml
+alias: Sump monitoring down
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.raspi_sump_critical
+    to: "unavailable"
+    for: "00:10:00"
+  - trigger: state
+    entity_id: binary_sensor.raspi_sump_service
+    to: "off"
+    for: "00:10:00"
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: Sump monitoring is down
+      message: Home Assistant is not receiving readings from Raspi-Sump.
+```
+
+To alert more than one phone, repeat the whole `- action:` block in each
+automation with the other phone's notify action.
+
+### 5. Test both alerts
+
+Open each automation, click the **⋮** menu and select **Run actions**. Your
+phone should receive the notification within a few seconds.
+
+This tests delivery only, not the triggers. To test the high water alert from
+end to end, temporarily set `critical_water_level` in `raspisump.conf` below
+the current water level (above it when `alert_when = low`) and restart
+`raspisump.service`. The alert should arrive in about three minutes. Restore
+the original value and restart the service afterwards. Raspi-Sump's own alerts
+may also fire during this test.
 
 ## The Lovelace card
 
@@ -221,6 +322,11 @@ self-signed certificate needs **Verify SSL certificate** turned off.
 **`Pit empties today` is missing.** Cycle detection is off by default. Set
 `cycle_detection = yes` in the `[experimental]` section of `raspisump.conf`,
 restart `raspisump.service`, then reload the integration.
+
+**No `notify.mobile_app` action is listed for your phone.** Check that
+notifications are allowed for Home Assistant in the phone's own settings, open
+the companion app once, then restart Home Assistant. Logging in through the
+phone's browser does not register the phone; it has to be the app.
 
 **The card does not appear in the picker.** Do a hard refresh of the browser
 (Ctrl-Shift-R). The card is loaded from `/raspi_sump_static/` with a version
